@@ -15,22 +15,40 @@ function SelectBuilder:where(cond)
     return self
 end
 
+-- LIMIT/OFFSET cannot be bound as placeholders, so the value is concatenated
+-- into the query. It must therefore be proven to be an integer here, at the
+-- call site, rather than trusted downstream in the dialect.
+---@param n integer
+local function assertNonNegativeInteger(n, what)
+    if math.type(n) ~= 'integer' or n < 0 then
+        error(('[Sleet] %s must be a non-negative integer, got: %s'):format(what, tostring(n)), 3)
+    end
+    return n
+end
+
 ---@param n integer
 function SelectBuilder:limit(n)
-    self._limit = n
+    self._limit = assertNonNegativeInteger(n, 'limit')
     return self
 end
 
 ---@param n integer
 function SelectBuilder:offset(n)
-    self._offset = n
+    self._offset = assertNonNegativeInteger(n, 'offset')
     return self
 end
 
 ---@param col table 列定义
 ---@param dir string? 'asc' | 'desc': 默认 'asc'
 function SelectBuilder:orderBy(col, dir)
-    self._orderBy = { col = col, dir = dir or 'asc' }
+    -- Direction is concatenated too: whitelist it. Upper-casing alone leaves
+    -- identifiers, subqueries and keywords intact.
+    dir = dir or 'asc'
+    local normalised = tostring(dir):lower()
+    if normalised ~= 'asc' and normalised ~= 'desc' then
+        error(("[Sleet] orderBy direction must be 'asc' or 'desc', got: %s"):format(tostring(dir)), 2)
+    end
+    self._orderBy = { col = col, dir = normalised }
     return self
 end
 
