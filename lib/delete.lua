@@ -1,4 +1,5 @@
 local dialect = require 'lib.dialect'
+local runner  = require 'lib.runner'
 
 local DeleteBuilder = {}
 DeleteBuilder.__index = DeleteBuilder
@@ -21,7 +22,7 @@ function DeleteBuilder:execute()
         error("[Sleet] Dangerous Operation: delete() without where() is blocked. Use all() to confirm.")
     end
     local sql, params = dialect.buildDelete(self)
-    return MySQL.update.await(sql, params)
+    return runner.run(self, 'update', sql, params)
 end
 
 ---返回 SQL 字符串及参数, 不执行（调试用）
@@ -32,8 +33,9 @@ end
 local M = {}
 
 ---@param tbl table 目标表定义
-function M.new(tbl)
-    return setmetatable({ _table = tbl }, DeleteBuilder)
+---@param tx function? 事务内的 query 函数
+function M.new(tbl, tx)
+    return setmetatable({ _table = tbl, _tx = tx }, DeleteBuilder)
 end
 
 return M

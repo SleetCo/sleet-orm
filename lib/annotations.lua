@@ -52,14 +52,20 @@
 ---@field offset    fun(n: integer): SleetPreSelectBuilder
 ---@field orderBy   fun(col: ColumnDef, dir?: string): SleetPreSelectBuilder
 ---@field groupBy   fun(col: ColumnDef): SleetPreSelectBuilder
+---@field having    fun(cond: table): SleetPreSelectBuilder
+---@field distinct  fun(): SleetPreSelectBuilder
+---@field withDeleted fun(): SleetPreSelectBuilder
 ---@field leftJoin  fun(tbl: table, on: table): SleetPreSelectBuilder
 ---@field innerJoin fun(tbl: table, on: table): SleetPreSelectBuilder
 ---@field rightJoin fun(tbl: table, on: table): SleetPreSelectBuilder
+---@field count     fun(): integer
 ---@field execute   fun(): table[]
 ---@field toSQL     fun(): string, table
 
 ---@class SleetInsertBuilder
 ---@field values  fun(data: table): SleetInsertBuilder
+---@field onDuplicateKeyUpdate fun(set: table): SleetInsertBuilder
+---@field ignore  fun(): SleetInsertBuilder
 ---@field execute fun(): integer
 ---@field toSQL   fun(): string, table
 
@@ -86,6 +92,8 @@
 ---@field insert fun(tbl: table): SleetInsertBuilder
 ---@field update fun(tbl: table): SleetUpdateBuilder
 ---@field delete fun(tbl: table): SleetDeleteBuilder
+---@field transaction fun(fn: fun(tx: SleetDB): boolean?): boolean
+---@field batch fun(builders: table[]): boolean
 
 -- ─────────────────────────────────────────────────────────────
 -- Sleet — Global object (injected into _G.Sleet by @sleet/sleet.lua)
@@ -119,6 +127,19 @@
 ---
 --- Raw SQL fragment (escape hatch)
 ---@field sql fun(fragment: string, params?: table): table
+---
+--- Aggregates (return RawSQL; pass an alias to name the result column)
+---@field count fun(col?: ColumnDef, alias?: string): table
+---@field sum   fun(col: ColumnDef, alias?: string): table
+---@field avg   fun(col: ColumnDef, alias?: string): table
+---@field min   fun(col: ColumnDef, alias?: string): table
+---@field max   fun(col: ColumnDef, alias?: string): table
+---
+--- Upsert: reference the value that would have been inserted -> VALUES(`col`)
+---@field excluded fun(col: ColumnDef): table
+---
+--- Resource version (from fxmanifest.lua)
+---@field version string
 ---
 --- WHERE conditions operators
 ---@field eq        fun(col: ColumnDef, val: any): table

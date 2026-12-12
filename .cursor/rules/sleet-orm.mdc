@@ -1,0 +1,41 @@
+---
+description: Conventions for writing database code with Sleet ORM (FiveM + oxmysql)
+globs: **/*.lua
+alwaysApply: false
+---
+
+# Sleet ORM rules
+
+Sleet is a query builder for FiveM + oxmysql. Follow these rules whenever Lua code touches `Sleet` / `sl.` / `db.`.
+For the full API and recipes, read `.cursor/skills/sleet-orm/SKILL.md`.
+
+## Setup
+- `local sl = Sleet` and `local db = sl.connect()`. Load via `'@sleet/sleet.lua'` after `'@oxmysql/lib/MySQL.lua'` in `fxmanifest.lua`. Server-side only.
+- Define tables once in a schema module (`server/schema.lua`) and `require` it. Never redefine tables inline.
+
+## Always
+- Use **dot notation** for every chain: `db.select().from(t).where(...)`. Never use `:` (colon) on builders or columns — it is intentionally unsupported.
+- Build conditions with operators (`sl.eq`, `sl.inArray`, `sl.and_`, ...). Never concatenate values into SQL strings.
+- Raw SQL goes through `sl.sql('fragment with ?', { params })`. Values always go in the params table, never into the fragment.
+- Call `.execute()` to run a query; use `.toSQL()` to inspect it.
+- `delete()` needs `.where(...)`; use `.all()` only when wiping a table is truly intended.
+- Multi-step writes that must succeed together go in `db.transaction(function(tx) ... end)`; use **only `tx`** inside the callback. Return `false` to roll back.
+- Independent writes that must be atomic can use `db.batch({ builder1, builder2 })`.
+- Upsert: `db.insert(t).values(...).onDuplicateKeyUpdate({ ... })`; reference the new value with `sl.excluded(t.col)`.
+- Counting: `db.select().from(t).where(...).count()` (returns an integer) — do not fetch rows just to count them.
+
+## Never
+- Never pass `nil` to `sl.eq/gt/...` expecting a value — `eq(col, nil)` means `IS NULL`; other operators throw. Validate inputs first.
+- Never use `db` inside a `db.transaction` callback (it runs on a different connection).
+- Never put the soft-delete timestamp logic by hand; mark the column with `.softDelete()` and let Sleet rewrite `delete()` into an `UPDATE`. Use `.withDeleted()` to include deleted rows.
+- Never emulate `ON UPDATE` in SQL; use the column modifier `.onUpdate(sl.sql('NOW()'))`.
+- Never select `*` on big tables from hot paths: pass columns, `db.select({ t.id, t.name })`, and add `.limit()`.
+
+## Performance
+- Avoid per-row queries in loops: use `sl.inArray`, batch `insert().values({ ... })` (auto-chunked at 500 rows) or `upsert`.
+- `await` calls yield the current thread; don't run them in tight per-tick loops.
+- Cache read-mostly data in Lua instead of re-querying every request.
+
+## Types
+- Run `sleet generate schema.lua` after changing the schema so LuaLS can infer `XxxRecord[]`.
+- Aggregates / multi-table selects need a manual `---@type` annotation on the result.

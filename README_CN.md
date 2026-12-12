@@ -1,7 +1,5 @@
 [English](README.md) | [简体中文]
 
-[Docs](https://sleet.ls-rp.cn/zh)
-
 # ❄ Sleet
 
 > 优雅的 FiveM + oxmysql ORM — 灵感来自 Drizzle
@@ -32,6 +30,7 @@ local players = db.select()
 -   **完整类型推断** — 运行 `sleet generate` 后，LuaLS 无需任何手写 `---@type` 即可推断 `XxxRecord[]`
 -   **列注释** — `.comment('描述')` 同步到 IDE hover 提示和 SQL `COMMENT` 子句
 -   **安全** — 所有值使用 `?` 参数占位符，彻底防止 SQL 注入
+-   **事务 / Upsert / 聚合** — `db.transaction()`、`db.batch()`、`onDuplicateKeyUpdate()`、`count()` / `sl.sum()` 等
 -   **透明** — 每个查询都有 `.toSQL()` 调试方法
 -   **原始 SQL 转义口** — `sl.sql()` 用于 `COUNT(*)` 等聚合表达式和原子更新
 -   **零运行时依赖** — 仅需 [oxmysql](https://github.com/overextended/oxmysql)
@@ -184,11 +183,26 @@ db.select().from(s.players).where(sl.eq(s.players.id, 1)).execute()
 db.select({ s.players.id, s.players.name }).from(s.players).execute()
 
 -- 排序 + 分页
+-- orderBy / groupBy 可多次调用, 按多列排序 / 分组
 db.select()
     .from(s.players)
+    .orderBy(s.players.is_admin, 'desc')
     .orderBy(s.players.name, 'asc')
     .limit(20)
     .offset(40)
+    .execute()
+
+-- DISTINCT
+db.select({ s.players.name }).from(s.players).distinct().execute()
+
+-- COUNT — 遵循 where / join / 软删除, 直接返回整数
+local total = db.select().from(s.players).where(sl.eq(s.players.is_admin, true)).count()
+
+-- GROUP BY + HAVING + 聚合函数 (count / sum / avg / min / max)
+db.select({ s.orders.player_id, sl.count(nil, 'orders'), sl.sum(s.orders.amount, 'spent') })
+    .from(s.orders)
+    .groupBy(s.orders.player_id)
+    .having(sl.gt(sl.sql('COUNT(*)'), 5))
     .execute()
 
 -- JOIN
@@ -210,6 +224,32 @@ local newId = db.insert(s.players)
     .values({ identifier = 'steam:xxx', name = 'John' })
     .execute()  -- 返回 insertId（integer）
 ```
+
+批量插入 — 传入行数组。缺失的字段使用 `DEFAULT`。超过 500 行会自动分块执行 (分块之间不是原子的, 需要原子性请放进 `db.transaction`)。
+
+```lua
+db.insert(s.players).values({
+    { identifier = 'steam:a', name = 'A' },
+    { identifier = 'steam:b', name = 'B', money = 100 },
+}).execute()
+```
+
+#### Upsert (`ON DUPLICATE KEY UPDATE`)
+
+```lua
+db.insert(s.players)
+    .values({ identifier = 'steam:xxx', name = 'John', money = 500 })
+    .onDuplicateKeyUpdate({
+        name  = sl.excluded(s.players.name),         -- VALUES(`name`)
+        money = sl.sql('`money` + ?', { 100 }),
+    })
+    .execute()
+
+-- 冲突时直接忽略这一行 (INSERT IGNORE)
+db.insert(s.players).values({ ... }).ignore().execute()
+```
+
+> `onUpdate` 字段同样会应用到 upsert 的 UPDATE 部分。
 
 ### UPDATE
 
@@ -233,6 +273,31 @@ db.update(s.players)
 db.delete(s.players)
     .where(sl.eq(s.players.id, playerId))
     .execute()  -- 返回受影响行数（integer）
+```
+
+### 事务
+
+**交互式事务** — `db.transaction(fn)` 在同一个数据库事务中执行 `fn(tx)`。`tx` 的 API 与 `db` 完全一致, 并且可以读取中间结果。返回 `false` 或抛出错误即回滚 (错误会在回滚后重新抛出)。提交成功返回 `true`。
+
+```lua
+local ok = db.transaction(function(tx)
+    local rows = tx.select().from(s.players).where(sl.eq(s.players.id, fromId)).execute()
+    if rows[1].bank < amount then return false end   -- 回滚
+
+    tx.update(s.players).set({ bank = sl.sql('`bank` - ?', { amount }) }).where(sl.eq(s.players.id, fromId)).execute()
+    tx.update(s.players).set({ bank = sl.sql('`bank` + ?', { amount }) }).where(sl.eq(s.players.id, toId)).execute()
+end)
+```
+
+> 回调里只能使用 `tx`。通过 `db` 发出的查询在另一个连接上执行, **不属于**这个事务。
+
+**批量事务** — `db.batch({ ... })` 把一组 builder 作为原子单元一次提交 (全部成功或全部回滚), 只需一次往返。无法读取中间结果。
+
+```lua
+local ok = db.batch({
+    db.insert(s.logs).values({ text = 'transfer' }),
+    db.update(s.players).set({ money = 0 }).where(sl.eq(s.players.id, 1)),
+})
 ```
 
 ### toSQL（调试）
@@ -354,6 +419,13 @@ sl.and_(cond1, cond2, ...)   -- (cond1 AND cond2 AND ...)
 sl.or_(cond1, cond2, ...)    -- (cond1 OR  cond2 OR  ...)
 sl.not_(cond)                -- NOT (cond)
 ```
+
+说明:
+
+-   `sl.eq(col, nil)` / `sl.ne(col, nil)` 会转为 `IS NULL` / `IS NOT NULL`; 其他操作符遇到 `nil` 会直接报错。
+-   `sl.inArray(col, {})` 恒为假, `sl.notInArray(col, {})` 恒为真 (不会生成非法的 `IN ()`)。
+-   `sl.sql()` 片段 (含 `?` 参数) 可用在任何需要条件或列的地方。
+-   `limit` / `offset` 必须是非负整数。
 
 ---
 
@@ -550,6 +622,21 @@ local rows = db.select({ s.orders.id, s.players.name })
 | `sl.sql('COUNT(*) AS total')` 聚合          | `table[]` — 需手动标注             |
 
 ---
+
+## 调试与版本
+
+-   在 `server.cfg` 中 `set sleet:debug true` 开启加载日志 (默认关闭)。
+-   `Sleet.version` 返回 `fxmanifest.lua` 中的版本号 — 它是版本号的唯一来源。
+-   遵循 [SemVer](https://semver.org/lang/zh-CN/), 变更记录见 [CHANGELOG.md](CHANGELOG.md)。服务器建议锁定到某个 tag (如 `v0.3.0`), 不要直接跟随 `main`。
+
+## AI 助手 (Cursor 规则与技能)
+
+仓库自带 Cursor 规则和技能, 让 AI 助手使用正确的 Sleet API:
+
+-   `.cursor/rules/sleet-orm.mdc` — 自动应用于 Lua 文件的约定
+-   `.cursor/skills/sleet-orm/SKILL.md` — 完整 API 速查和用法示例
+
+把 `.cursor` 目录 (或这两个文件) 复制到你自己的资源里即可使用。
 
 ## 贡献
 

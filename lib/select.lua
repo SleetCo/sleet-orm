@@ -1,4 +1,6 @@
 local dialect = require 'lib.dialect'
+local runner  = require 'lib.runner'
+local raw     = require 'lib.raw'
 
 local SelectBuilder = {}
 SelectBuilder.__index = SelectBuilder
@@ -88,7 +90,23 @@ end
 function SelectBuilder:execute()
     assert(self._from, '[Sleet] select():from() must be called')
     local sql, params = dialect.buildSelect(self)
-    return MySQL.query.await(sql, params)
+    return runner.run(self, 'query', sql, params)
+end
+
+---返回满足条件的行数 (遵循 where / join / 软删除, 忽略 groupBy / orderBy / limit)
+---@return integer
+function SelectBuilder:count()
+    assert(self._from, '[Sleet] select():from() must be called')
+    local q = setmetatable({
+        _cols        = { raw.sql('COUNT(*)') },
+        _from        = self._from,
+        _where       = self._where,
+        _joins       = self._joins,
+        _withDeleted = self._withDeleted,
+        _tx          = self._tx,
+    }, SelectBuilder)
+    local sql, params = dialect.buildSelect(q)
+    return tonumber(runner.run(self, 'scalar', sql, params)) or 0
 end
 
 ---返回 SQL 字符串及参数
@@ -100,8 +118,9 @@ end
 local M = {}
 
 ---@param cols table? 指定返回的列，nil 或 {} 表示 SELECT *
-function M.new(cols)
-    return setmetatable({ _cols = cols or {} }, SelectBuilder)
+---@param tx function? 事务内的 query 函数
+function M.new(cols, tx)
+    return setmetatable({ _cols = cols or {}, _tx = tx }, SelectBuilder)
 end
 
 return M

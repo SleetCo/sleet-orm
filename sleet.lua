@@ -175,6 +175,7 @@ local select_  = _sleetRequire 'lib.select'
 local insert_  = _sleetRequire 'lib.insert'
 local update_  = _sleetRequire 'lib.update'
 local delete_  = _sleetRequire 'lib.delete'
+local aggregate = _sleetRequire 'lib.aggregate'
 
 local function wrapDot(obj)
     local wrapper
@@ -184,9 +185,10 @@ local function wrapDot(obj)
             local fn = rawget(meta, key)
             if type(fn) == 'function' then
                 return function(...)
-                    local r = fn(obj, ...)
-                    if r == obj then return wrapper end
-                    return r
+                    -- 保留多返回值 (如 toSQL 返回 sql, params)
+                    local r = table.pack(fn(obj, ...))
+                    if r[1] == obj then return wrapper end
+                    return table.unpack(r, 1, r.n)
                 end
             end
         end
@@ -206,25 +208,59 @@ end
 ---开始一个 SELECT 查询
 ---@param cols table? 指定列: 如 { s.users.id, s.users.name }, nil 为 SELECT *
 function DB.select(self, cols)
-    return wrapDot(select_.new(cols))
+    return wrapDot(select_.new(cols, rawget(self, '_tx')))
 end
 
 ---开始一个 INSERT 查询
 ---@param tbl table 目标表定义
 function DB.insert(self, tbl)
-    return wrapDot(insert_.new(tbl))
+    return wrapDot(insert_.new(tbl, rawget(self, '_tx')))
 end
 
 ---开始一个 UPDATE 查询
 ---@param tbl table 目标表定义
 function DB.update(self, tbl)
-    return wrapDot(update_.new(tbl))
+    return wrapDot(update_.new(tbl, rawget(self, '_tx')))
 end
 
 ---开始一个 DELETE 查询
 ---@param tbl table 目标表定义
 function DB.delete(self, tbl)
-    return wrapDot(delete_.new(tbl))
+    return wrapDot(delete_.new(tbl, rawget(self, '_tx')))
+end
+
+---交互式事务: 回调里用 tx (与 db 同样的 API) 执行查询, 可以读取中间结果。
+---回调正常返回 -> 提交; 返回 false 或抛出错误 -> 回滚 (错误会在回滚后重新抛出)。
+---@param fn fun(tx: table): boolean?
+---@return boolean success
+function DB.transaction(self, fn)
+    assert(type(fn) == 'function', '[Sleet] transaction() expects a function')
+    local failure
+    local ok = MySQL.startTransaction(function(query)
+        local tx = setmetatable({ _tx = query }, DB)
+        local success, res = pcall(fn, tx)
+        if not success then
+            failure = res
+            return false
+        end
+        return res ~= false
+    end)
+    if failure ~= nil then error(failure, 0) end
+    return ok and true or false
+end
+
+---批量事务: 把若干 builder 作为一个原子单元提交 (全部成功或全部回滚)。
+---不能读取中间结果; 需要的话请用 db.transaction。
+---@param builders table[] insert/update/delete builder 数组
+---@return boolean success
+function DB.batch(self, builders)
+    local queries = {}
+    for i, b in ipairs(builders) do
+        local sql, params = b.toSQL()
+        queries[i] = { query = sql, values = params }
+    end
+    assert(#queries > 0, '[Sleet] batch() requires at least one query')
+    return MySQL.transaction.await(queries) and true or false
 end
 
 local dbInstance = setmetatable({}, DB)
@@ -284,6 +320,16 @@ Sleet.between    = ops.between
 Sleet.and_       = ops.and_
 Sleet.or_        = ops.or_
 Sleet.not_       = ops.not_
+
+-- 聚合函数 (返回 RawSQL, 可用于 select 列 / having)
+Sleet.count = aggregate.count
+Sleet.sum   = aggregate.sum
+Sleet.avg   = aggregate.avg
+Sleet.min   = aggregate.min
+Sleet.max   = aggregate.max
+
+-- upsert 中引用"本应插入的值"
+Sleet.excluded = aggregate.excluded
 
 -- 原始 SQL 转义口
 Sleet.sql = raw.sql

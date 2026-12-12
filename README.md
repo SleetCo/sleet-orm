@@ -1,7 +1,5 @@
 [English] | [简体中文](README_CN.md)
 
-[Docs](https://sleet.ls-rp.cn/)
-
 # ❄ Sleet
 
 > Elegant ORM for FiveM + oxmysql — inspired by Drizzle
@@ -30,6 +28,7 @@ local players = db.select()
 -   **Full type inference** — after running `sleet generate`, LuaLS infers `XxxRecord[]` from `.execute()` without any manual `---@type`
 -   **Column comments** — `.comment('description')` propagates to IDE hover hints and SQL `COMMENT` clauses
 -   **Safe by default** — all values use parameterized `?` placeholders; SQL injection is impossible
+-   **Transactions, upsert & aggregates** — `db.transaction()`, `db.batch()`, `onDuplicateKeyUpdate()`, `count()` / `sl.sum()` …
 -   **Transparent** — every query has a `.toSQL()` debug method
 -   **Raw SQL escape hatch** — `sl.sql()` for expressions like `COUNT(*)`, atomic increments, etc.
 -   **Zero runtime dependencies** — only requires [oxmysql](https://github.com/overextended/oxmysql)
@@ -179,12 +178,26 @@ db.select().from(s.players).where(sl.eq(s.players.id, 1)).execute()
 -- Specific columns
 db.select({ s.players.id, s.players.name }).from(s.players).execute()
 
--- ORDER BY + LIMIT + OFFSET (pagination)
+-- ORDER BY + LIMIT + OFFSET (pagination) — orderBy / groupBy can be chained multiple times
 db.select()
     .from(s.players)
+    .orderBy(s.players.is_admin, 'desc')
     .orderBy(s.players.name, 'asc')
     .limit(20)
     .offset(40)
+    .execute()
+
+-- DISTINCT
+db.select({ s.players.name }).from(s.players).distinct().execute()
+
+-- COUNT — honours where / join / soft delete, returns an integer
+local total = db.select().from(s.players).where(sl.eq(s.players.is_admin, true)).count()
+
+-- GROUP BY + HAVING with aggregate helpers (count / sum / avg / min / max)
+db.select({ s.orders.player_id, sl.count(nil, 'orders'), sl.sum(s.orders.amount, 'spent') })
+    .from(s.orders)
+    .groupBy(s.orders.player_id)
+    .having(sl.gt(sl.sql('COUNT(*)'), 5))
     .execute()
 
 -- JOIN
@@ -206,6 +219,32 @@ local newId = db.insert(s.players)
     .values({ identifier = 'steam:xxx', name = 'John' })
     .execute()  -- returns insertId (integer)
 ```
+
+Batch insert — pass an array of rows. Missing keys fall back to `DEFAULT`. Large batches are split into chunks of 500 rows per statement (chunks are not atomic — wrap in `db.transaction` if you need that).
+
+```lua
+db.insert(s.players).values({
+    { identifier = 'steam:a', name = 'A' },
+    { identifier = 'steam:b', name = 'B', money = 100 },
+}).execute()
+```
+
+#### Upsert (`ON DUPLICATE KEY UPDATE`)
+
+```lua
+db.insert(s.players)
+    .values({ identifier = 'steam:xxx', name = 'John', money = 500 })
+    .onDuplicateKeyUpdate({
+        name  = sl.excluded(s.players.name),         -- VALUES(`name`)
+        money = sl.sql('`money` + ?', { 100 }),
+    })
+    .execute()
+
+-- Skip the row silently when it conflicts (INSERT IGNORE)
+db.insert(s.players).values({ ... }).ignore().execute()
+```
+
+> `onUpdate` columns are applied to the `UPDATE` part of an upsert as well.
 
 ### UPDATE
 
@@ -229,6 +268,31 @@ db.update(s.players)
 db.delete(s.players)
     .where(sl.eq(s.players.id, playerId))
     .execute()  -- returns rowsChanged (integer)
+```
+
+### Transactions
+
+**Interactive transaction** — `db.transaction(fn)` runs `fn(tx)` inside one database transaction. `tx` has the same API as `db`, and you can read intermediate results. Return `false` or throw to roll back (errors are re-thrown after the rollback). Returns `true` when committed.
+
+```lua
+local ok = db.transaction(function(tx)
+    local rows = tx.select().from(s.players).where(sl.eq(s.players.id, fromId)).execute()
+    if rows[1].bank < amount then return false end   -- rollback
+
+    tx.update(s.players).set({ bank = sl.sql('`bank` - ?', { amount }) }).where(sl.eq(s.players.id, fromId)).execute()
+    tx.update(s.players).set({ bank = sl.sql('`bank` + ?', { amount }) }).where(sl.eq(s.players.id, toId)).execute()
+end)
+```
+
+> Use only `tx` inside the callback. Queries made through `db` run on a different connection and are **not** part of the transaction.
+
+**Batch** — `db.batch({ ... })` commits a list of builders atomically (all or nothing) in a single round-trip. Cannot read intermediate results.
+
+```lua
+local ok = db.batch({
+    db.insert(s.logs).values({ text = 'transfer' }),
+    db.update(s.players).set({ money = 0 }).where(sl.eq(s.players.id, 1)),
+})
 ```
 
 ### toSQL (debug)
@@ -267,6 +331,13 @@ sl.and_(cond1, cond2, ...)   -- (cond1 AND cond2 AND ...)
 sl.or_(cond1, cond2, ...)    -- (cond1 OR  cond2 OR  ...)
 sl.not_(cond)                -- NOT (cond)
 ```
+
+Notes:
+
+-   `sl.eq(col, nil)` / `sl.ne(col, nil)` become `IS NULL` / `IS NOT NULL`; other operators throw on `nil`.
+-   `sl.inArray(col, {})` is always false and `sl.notInArray(col, {})` always true (no invalid `IN ()`).
+-   `sl.sql()` fragments (with `?` params) can be used anywhere a condition or column is expected.
+-   `limit` / `offset` must be non-negative integers.
 
 ---
 
@@ -496,6 +567,9 @@ db.delete(s.players)
     .where(sl.eq(s.players.id, playerId))
     .execute()
 
+-- Soft deletes skip rows that are already deleted (the original timestamp is kept)
+-- JOINed tables that have a softDelete column are filtered too (via the ON clause)
+
 -- Query only non-deleted records (automatically filters deleted_at IS NULL)
 local activePlayers = db.select()
     .from(s.players)
@@ -573,6 +647,21 @@ local audit_table = sl.table('user_actions', {
     deleted_at  = sl.timestamp().softDelete(),
 })
 ```
+
+## Debugging & Versioning
+
+-   Enable load logs with `set sleet:debug true` in `server.cfg` (off by default).
+-   `Sleet.version` returns the version from `fxmanifest.lua` — the single source of truth.
+-   Releases follow [SemVer](https://semver.org/); see [CHANGELOG.md](CHANGELOG.md). Pin your servers to a tag (e.g. `v0.3.0`) instead of tracking `main`.
+
+## AI assistants (Cursor rule & skill)
+
+The repo ships a Cursor rule and skill that teach AI assistants the correct Sleet API:
+
+-   `.cursor/rules/sleet-orm.mdc` — conventions applied automatically to Lua files
+-   `.cursor/skills/sleet-orm/SKILL.md` — full API cheat-sheet and recipes
+
+Copy the `.cursor` folder (or just these two files) into your own resource to use them.
 
 ## Contributing
 

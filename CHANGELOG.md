@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 版本号唯一来源: `fxmanifest.lua` 的 `version`。
 
+开发流程: 改动先写进 `[Unreleased]`, 发版时把它改成具体版本号并新建一个空的 `[Unreleased]`。
+
+## [Unreleased]
+
+## [0.3.0]
+
+### Added
+- 事务: `db.transaction(fn)` 交互式事务 (回调内用 `tx`, 返回 `false` 或抛错即回滚) 和 `db.batch({ ... })` 原子批量提交
+- Upsert: `insert().onDuplicateKeyUpdate({ ... })`、`insert().ignore()`、`sl.excluded(col)`
+- 计数与聚合: `select().count()`、`sl.count / sum / avg / min / max(col, alias?)`
+- Cursor 规则与技能: `.cursor/rules/sleet-orm.mdc`、`.cursor/skills/sleet-orm/SKILL.md`
+- LuaLS 注解补充了新 API
+
+### Fixed
+- 链式调用的包装层丢失多返回值, `toSQL()` 只能拿到 SQL 而拿不到 `params`
+
+### Changed
+- README 移除已停用的文档站链接, 补充事务 / upsert / count / 版本管理说明
+
 ## [0.2.0]
 
 ### Fixed

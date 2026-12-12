@@ -10,6 +10,8 @@ local function q(name)
     return '`' .. tostring(name):gsub('`', '``') .. '`'
 end
 
+M.q = q
+
 local function push(params, v)
     params[#params + 1] = v
 end
@@ -35,6 +37,8 @@ local function colRef(col, params)
     -- 兜底: 作为标识符处理并转义, 防止直接拼接恶意 SQL
     return q(col)
 end
+
+M.colRef = colRef
 
 local function isColumnDef(v)
     return type(v) == 'table' and v._tableName ~= nil and v._name ~= nil
@@ -256,15 +260,18 @@ function M.buildInsert(b, rows)
         tuples[r] = '(' .. table.concat(ph, ', ') .. ')'
     end
 
-    local sql = 'INSERT INTO ' .. q(b._table._tableName)
+    local sql = 'INSERT ' .. (b._ignore and 'IGNORE ' or '') .. 'INTO ' .. q(b._table._tableName)
         .. ' (' .. table.concat(cols, ', ') .. ') VALUES ' .. table.concat(tuples, ', ')
+
+    -- upsert: ON DUPLICATE KEY UPDATE (参数在 VALUES 之后, 顺序与 SQL 一致)
+    if b._onDup then
+        sql = sql .. ' ON DUPLICATE KEY UPDATE ' .. assignments(b._table, b._onDup, params)
+    end
     return sql, params
 end
 
-local function updateSql(tbl, set, where, extra)
-    local params = {}
-
-    -- 拷贝, 不污染调用方传入的表
+-- 构建 `col = ?` 赋值列表 (合并 onUpdate 字段, 不污染调用方传入的表)
+local function assignments(tbl, set, params)
     local merged = {}
     for k, v in pairs(set or {}) do merged[k] = v end
     for k, col in pairs(tbl._columnMap or {}) do
@@ -272,7 +279,7 @@ local function updateSql(tbl, set, where, extra)
     end
 
     local keys = getSortedKeys(merged)
-    assert(#keys > 0, '[Sleet] update():set() is empty')
+    assert(#keys > 0, '[Sleet] set() is empty')
 
     local sets = {}
     for i, k in ipairs(keys) do
@@ -284,8 +291,13 @@ local function updateSql(tbl, set, where, extra)
             push(params, v)
         end
     end
+    return table.concat(sets, ', ')
+end
 
-    local sql = 'UPDATE ' .. q(tbl._tableName) .. ' SET ' .. table.concat(sets, ', ')
+local function updateSql(tbl, set, where, extra)
+    local params = {}
+    local sets = assignments(tbl, set, params)
+    local sql = 'UPDATE ' .. q(tbl._tableName) .. ' SET ' .. sets
         .. whereClause(where, extra, params)
     return sql, params
 end
