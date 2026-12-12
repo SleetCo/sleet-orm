@@ -3,20 +3,30 @@ local dialect = require 'lib.dialect'
 local InsertBuilder = {}
 InsertBuilder.__index = InsertBuilder
 
----@param data table 键值对: key - 列名
+---@param data table 键值对(单行) 或 键值对数组(批量)
 function InsertBuilder:values(data)
     self._values = data
     return self
 end
 
----执行插入, 返回新行的 ID: insertId
+---执行插入, 返回(第一行的)新行 ID: insertId
+---批量行数超过 dialect.INSERT_CHUNK 时自动分块执行 (注意: 分块之间不是原子的)
 function InsertBuilder:execute()
     assert(self._values, '[Sleet] insert():values() must be called before execute()')
-    local sql, params = dialect.buildInsert(self)
-    return MySQL.insert.await(sql, params)
+    local rows  = dialect.insertRows(self)
+    local chunk = dialect.INSERT_CHUNK
+    local firstId
+
+    for i = 1, #rows, chunk do
+        local slice = table.move(rows, i, math.min(i + chunk - 1, #rows), 1, {})
+        local sql, params = dialect.buildInsert(self, slice)
+        local id = MySQL.insert.await(sql, params)
+        if firstId == nil then firstId = id end
+    end
+    return firstId
 end
 
----返回 SQL 字符串及参数
+---返回 SQL 字符串及参数 (不分块)
 function InsertBuilder:toSQL()
     assert(self._values, '[Sleet] insert():values() must be called before toSQL()')
     return dialect.buildInsert(self)

@@ -27,16 +27,31 @@ function SelectBuilder:offset(n)
     return self
 end
 
+---可多次调用以按多列排序
 ---@param col table 列定义
 ---@param dir string? 'asc' | 'desc': 默认 'asc'
 function SelectBuilder:orderBy(col, dir)
-    self._orderBy = { col = col, dir = dir or 'asc' }
+    self._orderBy = self._orderBy or {}
+    table.insert(self._orderBy, { col = col, dir = dir or 'asc' })
     return self
 end
 
+---可多次调用以按多列分组
 ---@param col table 列定义
 function SelectBuilder:groupBy(col)
-    self._groupBy = col
+    self._groupBy = self._groupBy or {}
+    table.insert(self._groupBy, col)
+    return self
+end
+
+---@param cond table 条件 AST (配合 groupBy 使用)
+function SelectBuilder:having(cond)
+    self._having = cond
+    return self
+end
+
+function SelectBuilder:distinct()
+    self._distinct = true
     return self
 end
 

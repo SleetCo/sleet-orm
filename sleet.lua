@@ -1,5 +1,5 @@
 --[[
-    Sleet ORM v1.0.0
+    Sleet ORM  (版本号以 fxmanifest.lua 的 version 为唯一来源)
     Elegant ORM for FiveM + oxmysql, inspired by Drizzle
     https://github.com/SleetCo/sleet-orm
 
@@ -15,11 +15,12 @@
         local users = sl.table('users', { id = sl.serial():primaryKey() })
 --]]
 
-local _debug = true
-
-local _version = GetResourceMetadata('sleet', 'version', -1) or '0.1.0'
+-- 调试日志默认关闭, 在 server.cfg 中 `set sleet:debug true` 开启
+local _debug = GetConvar('sleet:debug', 'false') == 'true'
 
 local _sleetRes = (debug.getinfo(1, 'S').source or ''):match('^@@([^/]+)') or 'sleet'
+
+local _version = GetResourceMetadata(_sleetRes, 'version', 0) or 'unknown'
 
 local _log = function(msg)
     if not _debug then return end
@@ -158,7 +159,8 @@ local function _sleetRequire(name)
         if n:match('^lib%.') then return _sleetRequire(n) end
         return require(n)
     end
-    local env = setmetatable({ require = modRequire }, { __index = _G, __newindex = _G })
+    -- 模块内漏写 local 只会落在模块自己的环境里, 不会污染全局
+    local env = setmetatable({ require = modRequire }, { __index = _G })
     local fn  = assert(load(src, ('@@%s/%s'):format(_sleetRes, path), 't', env))
 
     _sleetCache[name] = fn() or true
@@ -285,6 +287,8 @@ Sleet.not_       = ops.not_
 
 -- 原始 SQL 转义口
 Sleet.sql = raw.sql
+
+Sleet.version = _version
 
 ---@type Sleet
 local SleetAPI = Sleet
