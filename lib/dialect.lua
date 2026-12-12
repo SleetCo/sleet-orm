@@ -51,13 +51,26 @@ local function getSortedKeys(t)
     return keys
 end
 
--- 校验 LIMIT / OFFSET: 必须是非负整数, 避免字符串拼接注入
-local function toUInt(v, what)
-    local n = tonumber(v)
-    if not n or n < 0 or n ~= math.floor(n) then
-        error(('[Sleet] %s must be a non-negative integer, got %s'):format(what, tostring(v)), 3)
+-- 校验 LIMIT / OFFSET: 必须是非负整数 (数字字符串也拒绝), 避免字符串拼接注入
+-- LIMIT / OFFSET 无法使用占位符, 只能拼接, 所以必须在入口处证明它是整数
+function M.checkUInt(v, what, level)
+    if type(v) ~= 'number' or v ~= v or v < 0 or v ~= math.floor(v) or v == math.huge then
+        error(('[Sleet] %s must be a non-negative integer, got: %s'):format(what, tostring(v)), (level or 1) + 1)
     end
-    return ('%d'):format(n)
+    return v
+end
+
+-- 校验排序方向: 白名单 asc / desc, 返回大写形式
+function M.checkDir(dir, level)
+    local d = tostring(dir == nil and 'asc' or dir):lower()
+    if d ~= 'asc' and d ~= 'desc' then
+        error(("[Sleet] orderBy direction must be 'asc' or 'desc', got: %s"):format(tostring(dir)), (level or 1) + 1)
+    end
+    return d
+end
+
+local function toUInt(v, what)
+    return ('%d'):format(M.checkUInt(v, what, 3))
 end
 
 -- 递归构建 WHERE 条件, 参数按出现顺序追加到 params
@@ -153,11 +166,7 @@ local function whereClause(cond, extra, params)
 end
 
 local function orderDir(dir)
-    dir = tostring(dir or 'asc'):upper()
-    if dir ~= 'ASC' and dir ~= 'DESC' then
-        error('[Sleet] orderBy direction must be "asc" or "desc"', 3)
-    end
-    return dir
+    return M.checkDir(dir, 3):upper()
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -219,6 +228,8 @@ function M.buildSelect(b)
     return table.concat(out, ' '), params
 end
 
+local assignments -- 前向声明: buildInsert (upsert) 先于其定义被编译
+
 -- 将 values 统一为行数组
 function M.insertRows(b)
     local v = b._values
@@ -271,7 +282,7 @@ function M.buildInsert(b, rows)
 end
 
 -- 构建 `col = ?` 赋值列表 (合并 onUpdate 字段, 不污染调用方传入的表)
-local function assignments(tbl, set, params)
+function assignments(tbl, set, params)
     local merged = {}
     for k, v in pairs(set or {}) do merged[k] = v end
     for k, col in pairs(tbl._columnMap or {}) do

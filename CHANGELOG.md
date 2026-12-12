@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+## [0.3.1]
+
+### Fixed
+- **`onDuplicateKeyUpdate` (upsert) 在 0.3.0 中会直接报错** (`attempt to call a nil value (global 'assignments')`), 已修复。0.3.0 的使用者请升级
+- `limit` / `offset` 在调用点就校验: 只接受非负整数, 数字字符串 (如 `'10'`) 现在也会被拒绝, 避免经由字符串拼接注入。来自 PR #3 (感谢 @KROKODLL)
+- `orderBy` 方向在调用点就校验 (仅允许 `asc` / `desc`, 不区分大小写), 非法值立即报错
+
+### Added
+- 单元测试 `spec/`: `clause_validation_spec.lua` (PR #3) 与 `dialect_spec.lua` (SQL 生成, 无需数据库), 运行: `lua spec/dialect_spec.lua`
+
 ## [0.3.0]
 
 ### Added

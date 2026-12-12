@@ -2,7 +2,7 @@ fx_version  'cerulean'
 game        'gta5'
 name        'sleet'
 description 'Elegant ORM for FiveM + oxmysql, inspired by Drizzle'
-version     '0.3.0'
+version     '0.3.1'
 url         'https://github.com/SleetCo/sleet-orm'
 
 author 'woozievert & sleet-orm contributors'

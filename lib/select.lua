@@ -19,13 +19,14 @@ end
 
 ---@param n integer
 function SelectBuilder:limit(n)
-    self._limit = n
+    -- 在调用点就校验, 错误堆栈直接指向调用方 (dialect 构建时还会再校验一次)
+    self._limit = dialect.checkUInt(n, 'limit')
     return self
 end
 
 ---@param n integer
 function SelectBuilder:offset(n)
-    self._offset = n
+    self._offset = dialect.checkUInt(n, 'offset')
     return self
 end
 
@@ -34,7 +35,7 @@ end
 ---@param dir string? 'asc' | 'desc': 默认 'asc'
 function SelectBuilder:orderBy(col, dir)
     self._orderBy = self._orderBy or {}
-    table.insert(self._orderBy, { col = col, dir = dir or 'asc' })
+    table.insert(self._orderBy, { col = col, dir = dialect.checkDir(dir) })
     return self
 end
 
