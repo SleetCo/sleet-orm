@@ -676,7 +676,14 @@ Sleet is open source and community-driven.
 
 ### Development
 
-**Lua library** — edit files in `lib/`, test with a local FiveM server.
+**Lua library** — edit files in `lib/`. Unit tests need only plain Lua 5.4 (no FiveM, no database — `sleet.lua` is loaded against a fake oxmysql):
+
+```bash
+lua spec/run.lua              # all specs
+lua spec/dialect_spec.lua     # a single spec
+```
+
+CI runs the same command on every push / pull request, and checks that a `vX.Y.Z` tag matches `fxmanifest.lua` and has a CHANGELOG entry.
 
 **CLI** — requires Go 1.21+:
 

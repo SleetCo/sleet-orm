@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Added
+- 单元测试补全 (`spec/schema_spec.lua`、`operators_spec.lua`、`api_spec.lua`, 共 199 个断言), `lua spec/run.lua` 一键运行
+- GitHub Actions: push / PR 自动跑测试; 推送 tag 时校验与 `fxmanifest.lua` 版本一致且 CHANGELOG 有对应条目
+
 ## [0.3.1]
 
 ### Fixed

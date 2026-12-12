@@ -638,6 +638,17 @@ local rows = db.select({ s.orders.id, s.players.name })
 
 把 `.cursor` 目录 (或这两个文件) 复制到你自己的资源里即可使用。
 
+## 测试
+
+单元测试只需要原生 Lua 5.4 (不需要 FiveM 和数据库, `sleet.lua` 会针对一个模拟的 oxmysql 加载):
+
+```bash
+lua spec/run.lua              # 运行全部
+lua spec/dialect_spec.lua     # 运行单个
+```
+
+CI 在每次 push / PR 时运行同样的命令, 并在推送 `vX.Y.Z` tag 时校验它与 `fxmanifest.lua` 的版本一致且 CHANGELOG 中有对应条目。
+
 ## 贡献
 
 Sleet 是开源的，欢迎社区贡献。
